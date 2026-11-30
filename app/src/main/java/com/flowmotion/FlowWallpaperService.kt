@@ -2,6 +2,12 @@ package com.flowmotion
 
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Build
+import android.os.SystemClock
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.service.wallpaper.WallpaperService
 import android.util.Log
 import android.view.SurfaceHolder
@@ -19,6 +25,30 @@ class FlowWallpaperService : WallpaperService() {
         private var surfaceAvailable = false
         private var engineVisible = false
         private var destroyed = false
+        private var unlockStartedAt = 0L
+        private var unlockDurationMs = 500L
+
+        private val unlockReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != Intent.ACTION_USER_PRESENT || destroyed) return
+                unlockDurationMs = getSharedPreferences("flow_motion", 0)
+                    .getInt("unlock_duration_ms", 500).coerceIn(200, 1000).toLong()
+                unlockStartedAt = SystemClock.elapsedRealtime()
+                renderHandler.post {
+                    if (engineVisible && surfaceAvailable) startFrames()
+                }
+            }
+        }
+
+        init {
+            val filter = IntentFilter(Intent.ACTION_USER_PRESENT)
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(unlockReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(unlockReceiver, filter)
+            }
+        }
 
         override fun onSurfaceCreated(holder: SurfaceHolder) {
             super.onSurfaceCreated(holder)
@@ -46,7 +76,14 @@ class FlowWallpaperService : WallpaperService() {
             super.onVisibilityChanged(visible)
             engineVisible = visible
             renderHandler.post {
-                if (visible && surfaceAvailable) startFrames() else stopFrames()
+                if (!visible || !surfaceAvailable) {
+                    stopFrames()
+                } else if (isUnlockAnimationActive()) {
+                    startFrames()
+                } else {
+                    stopFrames()
+                    renderer.draw(-1f)
+                }
             }
         }
 
@@ -62,6 +99,7 @@ class FlowWallpaperService : WallpaperService() {
         override fun onDestroy() {
             destroyed = true
             surfaceAvailable = false
+            try { unregisterReceiver(unlockReceiver) } catch (_: Exception) { }
             val latch = CountDownLatch(1)
             renderHandler.post {
                 stopFrames()
@@ -79,9 +117,19 @@ class FlowWallpaperService : WallpaperService() {
             val task = object : Runnable {
                 override fun run() {
                     if (!engineVisible || !surfaceAvailable || destroyed) return
-                    try { renderer.draw() }
-                    catch (e: Exception) { Log.e("FlowMotionWallpaper", "GL draw failed", e) }
-                    renderHandler.postDelayed(this, 33L)
+                    try {
+                        val progress = unlockProgress()
+                        renderer.draw(progress)
+                        if (progress < 0f) {
+                            frameTask = null
+                            return
+                        }
+                    } catch (e: Exception) {
+                        Log.e("FlowMotionWallpaper", "GL draw failed", e)
+                        frameTask = null
+                        return
+                    }
+                    renderHandler.postDelayed(this, 16L)
                 }
             }
             frameTask = task
@@ -92,5 +140,19 @@ class FlowWallpaperService : WallpaperService() {
             frameTask?.let { renderHandler.removeCallbacks(it) }
             frameTask = null
         }
+
+        private fun unlockProgress(): Float {
+            if (unlockStartedAt == 0L) return -1f
+            val elapsed = SystemClock.elapsedRealtime() - unlockStartedAt
+            if (elapsed >= unlockDurationMs) {
+                unlockStartedAt = 0L
+                return -1f
+            }
+            return (elapsed.toFloat() / unlockDurationMs).coerceIn(0f, 1f)
+        }
+
+        private fun isUnlockAnimationActive(): Boolean =
+            unlockStartedAt != 0L && SystemClock.elapsedRealtime() - unlockStartedAt < unlockDurationMs
+
     }
 }
