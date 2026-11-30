@@ -254,7 +254,6 @@ internal class MotionGlRenderer(private val service: FlowWallpaperService) {
             } else if (uEffect == 1) {
                 float pulse = sin(3.14159265 * uTransition);
                 float scan = 0.82 + 0.18 * sin(uv.y * uResolution.y * 0.9 + uTransition * 22.0);
-                vec2 p = uv - 0.5;
                 vec2 bend = p * (1.0 + dot(p,p) * 0.12 * pulse * k);
                 float shift = 0.004 * pulse * k;
                 color = vec4(
