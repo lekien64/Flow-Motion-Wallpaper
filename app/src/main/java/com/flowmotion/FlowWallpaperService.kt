@@ -6,32 +6,56 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.os.Handler
+import android.os.Looper
 import android.service.wallpaper.WallpaperService
 import android.view.SurfaceHolder
 import java.io.File
+import kotlin.math.sin
 
 class FlowWallpaperService : WallpaperService() {
     override fun onCreateEngine(): Engine = MotionWallpaperEngine()
 
     inner class MotionWallpaperEngine : Engine() {
+        private val handler=Handler(Looper.getMainLooper())
         private val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         private var bitmap:Bitmap?=null
-        private var surfaceWidth=0
-        private var surfaceHeight=0
+        private var visible=false
+        private var frame=0
+        private val drawTask=object:Runnable {
+            override fun run() {
+                if(!visible) return
+                drawFrame()
+                handler.postDelayed(this,33L)
+            }
+        }
 
         override fun onSurfaceChanged(holder:SurfaceHolder,format:Int,width:Int,height:Int) {
             super.onSurfaceChanged(holder,format,width,height)
-            surfaceWidth=width;surfaceHeight=height
-            loadImage();drawFrame()
+            loadImage()
+            drawFrame()
         }
 
-        override fun onVisibilityChanged(visible:Boolean) {
-            super.onVisibilityChanged(visible)
-            if(visible){if(bitmap==null || bitmap?.isRecycled==true)loadImage();drawFrame()}
+        override fun onVisibilityChanged(isVisible:Boolean) {
+            super.onVisibilityChanged(isVisible)
+            visible=isVisible
+            handler.removeCallbacks(drawTask)
+            if(visible) {
+                if(bitmap==null || bitmap?.isRecycled==true) loadImage()
+                handler.post(drawTask)
+            }
+        }
+
+        override fun onSurfaceDestroyed(holder:SurfaceHolder) {
+            visible=false
+            handler.removeCallbacks(drawTask)
+            super.onSurfaceDestroyed(holder)
         }
 
         override fun onDestroy() {
-            bitmap?.recycle();bitmap=null
+            visible=false
+            handler.removeCallbacks(drawTask)
+            bitmap?.recycle(); bitmap=null
             super.onDestroy()
         }
 
@@ -39,14 +63,14 @@ class FlowWallpaperService : WallpaperService() {
             val path=getSharedPreferences("flow_motion",MODE_PRIVATE)
                 .getString("image_file",null) ?: File(filesDir,"selected_wallpaper.jpg").absolutePath
             val file=File(path)
-            if(!file.exists()){bitmap?.recycle();bitmap=null;return}
+            if(!file.exists()) { bitmap?.recycle(); bitmap=null; return }
             val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
             BitmapFactory.decodeFile(file.absolutePath,bounds)
-            val target=maxOf(surfaceWidth,surfaceHeight,1080)
+            val target=maxOf(surfaceHolder.surfaceFrame.width(),surfaceHolder.surfaceFrame.height(),1080)
             var sample=1
-            while(bounds.outWidth/(sample*2)>=target && bounds.outHeight/(sample*2)>=target)sample*=2
+            while(bounds.outWidth/(sample*2)>=target && bounds.outHeight/(sample*2)>=target) sample*=2
             val decoded=BitmapFactory.decodeFile(file.absolutePath,BitmapFactory.Options().apply{inSampleSize=sample})
-            bitmap?.recycle();bitmap=decoded
+            bitmap?.recycle(); bitmap=decoded
         }
 
         private fun drawFrame() {
@@ -58,16 +82,32 @@ class FlowWallpaperService : WallpaperService() {
                     val image=bitmap
                     if(image!=null && !image.isRecycled) {
                         val scale=maxOf(canvas.width.toFloat()/image.width,canvas.height.toFloat()/image.height)
-                        val w=image.width*scale;val h=image.height*scale
-                        val l=(canvas.width-w)/2f;val t=(canvas.height-h)/2f
-                        canvas.drawBitmap(image,null,RectF(l,t,l+w,t+h),paint)
+                        val baseW=image.width*scale
+                        val baseH=image.height*scale
+                        val effect=getSharedPreferences("flow_motion",MODE_PRIVATE).getInt("effect_id",3)
+                        val phase=(frame%240)/240f
+                        val wave=sin(phase*2.0*Math.PI).toFloat()
+                        val zoom=when(effect) {
+                            0 -> 1.08f
+                            1 -> 1.05f+0.035f*wave
+                            2 -> 1.07f+0.02f*wave
+                            else -> 1.04f+0.10f*(0.5f+0.5f*wave)
+                        }
+                        val w=baseW*zoom
+                        val h=baseH*zoom
+                        val shiftX=if(effect==0) wave*canvas.width*0.025f else 0f
+                        val shiftY=if(effect==2) wave*canvas.height*0.012f else 0f
+                        val left=(canvas.width-w)/2f+shiftX
+                        val top=(canvas.height-h)/2f+shiftY
+                        canvas.drawBitmap(image,null,RectF(left,top,left+w,top+h),paint)
+                        frame++
                     } else {
                         paint.color=Color.WHITE;paint.textSize=42f
                         canvas.drawText("FLOW MOTION",48f,canvas.height/2f,paint)
                     }
                 }
             } catch(_:Exception) {
-                // Surface may be recreated by the system during wallpaper preview.
+                // Surface can be recreated by Android/HyperOS while switching screens.
             } finally {
                 if(canvas!=null)try{surfaceHolder.unlockCanvasAndPost(canvas)}catch(_:Exception){}
             }
