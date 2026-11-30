@@ -185,7 +185,7 @@ class MainActivity : Activity() {
         }
 
         val component = ComponentName(this, FlowWallpaperService::class.java)
-        val attempts = listOf(
+        val attempts: Array<Intent> = arrayOf(
             Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
                 putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, component)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -193,7 +193,7 @@ class MainActivity : Activity() {
             Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             },
-            Intent(WallpaperManager.ACTION_SET_WALLPAPER).apply {
+            Intent(Intent.ACTION_SET_WALLPAPER).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
         )
