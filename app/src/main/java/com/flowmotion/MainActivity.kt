@@ -44,7 +44,7 @@ class MainActivity : Activity() {
             text="FLOW MOTION"; textSize=28f; setTextColor(Color.WHITE); letterSpacing=.12f
         })
         root.addView(TextView(this).apply {
-            text="WALLPAPER STUDIO  •  V0.3"; textSize=12f
+            text="WALLPAPER STUDIO  •  V${BuildConfig.VERSION_NAME}"; textSize=12f
             setTextColor(Color.rgb(160,157,190)); setPadding(0,dp(6),0,dp(16))
         })
         preview=ImageView(this).apply {
@@ -188,21 +188,19 @@ class MainActivity : Activity() {
         val attempts: Array<Intent> = arrayOf(
             Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
                 putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, component)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             },
-            Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            },
-            Intent(Intent.ACTION_SET_WALLPAPER).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
+            Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER)
         )
 
         var lastError: Exception? = null
         for (intent in attempts) {
             try {
+                if (intent.resolveActivity(packageManager) == null) {
+                    lastError = IllegalStateException("Không tìm thấy trình chọn hình nền động")
+                    continue
+                }
                 startActivity(intent)
-                Toast.makeText(this, "Đã gửi yêu cầu mở trình đặt hình nền. Nếu màn hình không xuất hiện, hãy kiểm tra quyền hình nền động của HyperOS.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Đã mở yêu cầu trình chọn hình nền động. Hãy xác nhận trong màn hình hệ thống.", Toast.LENGTH_LONG).show()
                 return
             } catch (e: Exception) {
                 lastError = e
