@@ -1,5 +1,6 @@
 package com.flowmotion
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.WallpaperManager
@@ -11,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.view.ViewGroup
+import android.view.animation.LinearInterpolator
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -23,8 +25,11 @@ class MainActivity : Activity() {
     private val requestPick = 1001
     private lateinit var status: TextView
     private lateinit var preview: ImageView
+    private lateinit var effectLabel: TextView
+    private var previewAnimator: ValueAnimator? = null
     private val prefs by lazy { getSharedPreferences("flow_motion", MODE_PRIVATE) }
     private val imageFile by lazy { File(filesDir, "selected_wallpaper.jpg") }
+    private val effectNames = arrayOf("Vertical Slice", "Circular Warp", "Liquid Ripple", "Dynamic Zoom")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,28 +44,43 @@ class MainActivity : Activity() {
             text="FLOW MOTION"; textSize=28f; setTextColor(Color.WHITE); letterSpacing=.12f
         })
         root.addView(TextView(this).apply {
-            text="WALLPAPER STUDIO  •  V0.2"; textSize=12f
-            setTextColor(Color.rgb(160,157,190)); setPadding(0,dp(6),0,dp(20))
+            text="WALLPAPER STUDIO  •  V0.3"; textSize=12f
+            setTextColor(Color.rgb(160,157,190)); setPadding(0,dp(6),0,dp(16))
         })
         preview=ImageView(this).apply {
             setBackgroundColor(Color.rgb(23,28,41)); scaleType=ImageView.ScaleType.CENTER_CROP
-            contentDescription="Ảnh xem trước hình nền"
+            contentDescription="Xem trước chuyển động hình nền"
         }
-        root.addView(preview,LinearLayout.LayoutParams(-1,dp(260)))
+        root.addView(preview,LinearLayout.LayoutParams(-1,dp(300)))
+        effectLabel=TextView(this).apply {
+            text="Hiệu ứng: ${effectNames[prefs.getInt("effect_id",3).coerceIn(0,3)]}"
+            textSize=13f; setTextColor(Color.rgb(160,157,190)); setPadding(0,dp(8),0,0)
+        }
+        root.addView(effectLabel)
         status=TextView(this).apply {
             text="Chưa chọn ảnh"; textSize=13f; setTextColor(Color.rgb(84,220,194))
-            setPadding(0,dp(12),0,dp(8))
+            setPadding(0,dp(8),0,dp(8))
         }
         root.addView(status)
         root.addView(button("CHỌN ẢNH TỪ THƯ VIỆN"){ openGallery() })
         root.addView(button("CHỌN HIỆU ỨNG"){ chooseEffect() })
         root.addView(button("XEM / ĐẶT HÌNH NỀN ĐỘNG"){ openWallpaperPicker() })
         root.addView(TextView(this).apply {
-            text="Ảnh được lưu riêng trong ứng dụng để Wallpaper Engine đọc ổn định.\nV0.2 • Photo Picker + WallpaperService"
-            textSize=11f; setTextColor(Color.rgb(145,148,163)); setPadding(0,dp(18),0,0)
+            text="Bản thử nghiệm chuyển động Canvas. Hiệu ứng GPU shader sẽ được tích hợp ở phiên bản tiếp theo."
+            textSize=11f; setTextColor(Color.rgb(145,148,163)); setPadding(0,dp(16),0,0)
         })
         setContentView(root)
         showImage()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        startPreviewMotion()
+    }
+
+    override fun onPause() {
+        stopPreviewMotion()
+        super.onPause()
     }
 
     private fun button(label:String, action:()->Unit)=Button(this).apply {
@@ -90,7 +110,7 @@ class MainActivity : Activity() {
             contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(imageFile).use { output -> input.copyTo(output) }
             } ?: throw IllegalStateException("Không đọc được ảnh")
-            prefs.edit().putString("image_file",imageFile.absolutePath).remove("image_uri").apply()
+            prefs.edit().putString("image_file",imageFile.absolutePath).apply()
             showImage()
             Toast.makeText(this,"Đã chọn ảnh từ thư viện",Toast.LENGTH_SHORT).show()
         } catch(e:Exception) {
@@ -99,34 +119,80 @@ class MainActivity : Activity() {
     }
 
     private fun showImage() {
-        if(!imageFile.exists()) { preview.setImageDrawable(null);status.text="Chưa chọn ảnh";return }
+        if(!imageFile.exists()) {
+            preview.setImageDrawable(null); status.text="Chưa chọn ảnh"; return
+        }
         val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
         BitmapFactory.decodeFile(imageFile.absolutePath,bounds)
         var sample=1
         while(bounds.outWidth/(sample*2)>=1200 && bounds.outHeight/(sample*2)>=1200) sample*=2
         val bmp=BitmapFactory.decodeFile(imageFile.absolutePath,BitmapFactory.Options().apply{inSampleSize=sample})
-        if(bmp!=null){preview.setImageBitmap(bmp);status.text="Đã chọn ảnh • ${imageFile.name}"}
-        else status.text="Không tạo được ảnh xem trước. Hãy chọn ảnh khác."
+        if(bmp!=null) {
+            preview.setImageBitmap(bmp)
+            status.text="Ảnh đã sẵn sàng • ${imageFile.name}"
+            startPreviewMotion()
+        } else status.text="Không đọc được ảnh. Hãy chọn ảnh khác."
     }
 
     private fun chooseEffect() {
-        val names=arrayOf("Vertical Slice","Circular Warp","Liquid Ripple","Dynamic Zoom")
-        AlertDialog.Builder(this).setTitle("Chọn hiệu ứng").setItems(names){_,which->
+        AlertDialog.Builder(this).setTitle("Chọn hiệu ứng").setSingleChoiceItems(
+            effectNames, prefs.getInt("effect_id",3).coerceIn(0,3)
+        ) { dialog, which ->
             prefs.edit().putInt("effect_id",which).apply()
-            Toast.makeText(this,"Đã chọn: ${names[which]}",Toast.LENGTH_SHORT).show()
-        }.show()
+            effectLabel.text="Hiệu ứng: ${effectNames[which]}"
+            resetPreviewTransform()
+            startPreviewMotion()
+            dialog.dismiss()
+        }.setNegativeButton("Đóng",null).show()
+    }
+
+    private fun startPreviewMotion() {
+        if(!::preview.isInitialized || !imageFile.exists()) return
+        stopPreviewMotion()
+        val effect=prefs.getInt("effect_id",3).coerceIn(0,3)
+        previewAnimator=ValueAnimator.ofFloat(0f,1f).apply {
+            duration=4200L
+            repeatCount=ValueAnimator.INFINITE
+            repeatMode=ValueAnimator.REVERSE
+            interpolator=LinearInterpolator()
+            addUpdateListener { animator ->
+                val t=animator.animatedValue as Float
+                when(effect) {
+                    0 -> { preview.translationX=(t-.5f)*dp(18); preview.scaleX=1.08f; preview.scaleY=1.08f }
+                    1 -> { val s=1.04f+t*.10f; preview.scaleX=s; preview.scaleY=s; preview.rotation=(t-.5f)*1.5f }
+                    2 -> { preview.scaleX=1.08f+t*.06f; preview.scaleY=1.08f-t*.02f; preview.translationY=(t-.5f)*dp(8) }
+                    else -> { val s=1.04f+t*.14f; preview.scaleX=s; preview.scaleY=s }
+                }
+            }
+            start()
+        }
+    }
+
+    private fun resetPreviewTransform() {
+        preview.scaleX=1f; preview.scaleY=1f; preview.translationX=0f; preview.translationY=0f; preview.rotation=0f
+    }
+
+    private fun stopPreviewMotion() {
+        previewAnimator?.cancel()
+        previewAnimator=null
+        if(::preview.isInitialized) resetPreviewTransform()
     }
 
     private fun openWallpaperPicker() {
-        if(!imageFile.exists()){Toast.makeText(this,"Hãy chọn ảnh trước",Toast.LENGTH_LONG).show();return}
+        if(!imageFile.exists()) {
+            Toast.makeText(this,"Hãy chọn ảnh trước khi đặt hình nền",Toast.LENGTH_LONG).show(); return
+        }
         val component=ComponentName(this,FlowWallpaperService::class.java)
-        val intent=Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply{
+        val change=Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
             putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,component)
         }
-        try { startActivity(intent) }
-        catch(e:Exception) {
+        try {
+            startActivity(change)
+        } catch(_:Exception) {
             try { startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER)) }
-            catch(ex:Exception){Toast.makeText(this,"Không mở được trình đặt hình nền: ${ex.localizedMessage}",Toast.LENGTH_LONG).show()}
+            catch(e:Exception) {
+                Toast.makeText(this,"HyperOS không mở được trình đặt hình nền động: ${e.localizedMessage}",Toast.LENGTH_LONG).show()
+            }
         }
     }
     private fun dp(v:Int)=(v*resources.displayMetrics.density).toInt()
