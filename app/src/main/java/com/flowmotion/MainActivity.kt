@@ -158,10 +158,10 @@ class MainActivity : Activity() {
             addUpdateListener { animator ->
                 val t=animator.animatedValue as Float
                 when(effect) {
-                    0 -> { preview.translationX=(t-.5f)*dp(18); preview.scaleX=1.08f; preview.scaleY=1.08f }
-                    1 -> { val s=1.04f+t*.10f; preview.scaleX=s; preview.scaleY=s; preview.rotation=(t-.5f)*1.5f }
-                    2 -> { preview.scaleX=1.08f+t*.06f; preview.scaleY=1.08f-t*.02f; preview.translationY=(t-.5f)*dp(8) }
-                    else -> { val s=1.04f+t*.14f; preview.scaleX=s; preview.scaleY=s }
+                    0 -> { preview.translationX=(t-.5f)*dp(72); preview.translationY=(t-.5f)*dp(16); preview.scaleX=1.16f; preview.scaleY=1.16f }
+                    1 -> { val s=1.12f+t*.08f; preview.scaleX=s; preview.scaleY=s; preview.rotation=(t-.5f)*11f }
+                    2 -> { preview.scaleX=1.15f+t*.08f; preview.scaleY=1.15f-t*.04f; preview.translationY=(t-.5f)*dp(30) }
+                    else -> { val s=1.06f+t*.26f; preview.scaleX=s; preview.scaleY=s; preview.translationX=(t-.5f)*dp(24) }
                 }
             }
             start()
