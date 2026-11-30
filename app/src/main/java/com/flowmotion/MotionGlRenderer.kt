@@ -37,6 +37,7 @@ internal class MotionGlRenderer(private val service: FlowWallpaperService) {
     private var intensityHandle = -1
     private var effectHandle = -1
     private var resolutionHandle = -1
+    private var transitionHandle = -1
 
     private val vertices: FloatBuffer = floatBuffer(floatArrayOf(
         -1f, -1f, 0f, 1f,
@@ -81,6 +82,7 @@ internal class MotionGlRenderer(private val service: FlowWallpaperService) {
         intensityHandle = GLES20.glGetUniformLocation(program, "uIntensity")
         effectHandle = GLES20.glGetUniformLocation(program, "uEffect")
         resolutionHandle = GLES20.glGetUniformLocation(program, "uResolution")
+        transitionHandle = GLES20.glGetUniformLocation(program, "uTransition")
         loadImageTexture()
         startedAt = System.nanoTime()
         Log.i(TAG, "GLES renderer attached")
@@ -95,7 +97,7 @@ internal class MotionGlRenderer(private val service: FlowWallpaperService) {
         }
     }
 
-    fun draw() {
+    fun draw(transitionProgress: Float = -1f) {
         if (display == EGL14.EGL_NO_DISPLAY || surface == EGL14.EGL_NO_SURFACE || program == 0) return
         if (!EGL14.eglMakeCurrent(display, surface, surface, context)) return
         GLES20.glViewport(0, 0, width, height)
@@ -110,6 +112,7 @@ internal class MotionGlRenderer(private val service: FlowWallpaperService) {
         val effect = prefs.getInt("effect_id", 0).coerceIn(0, 5)
         val intensity = prefs.getFloat("effect_intensity", 0.75f).coerceIn(0f, 1f)
         GLES20.glUniform1f(timeHandle, elapsed)
+        GLES20.glUniform1f(transitionHandle, transitionProgress)
         GLES20.glUniform1f(intensityHandle, intensity)
         GLES20.glUniform1i(effectHandle, effect)
         GLES20.glUniform2f(resolutionHandle, width.toFloat(), height.toFloat())
@@ -223,6 +226,7 @@ internal class MotionGlRenderer(private val service: FlowWallpaperService) {
         uniform float uIntensity;
         uniform int uEffect;
         uniform vec2 uResolution;
+        uniform float uTransition;
         varying vec2 vTexCoord;
 
         float hash(vec2 p) {
@@ -236,60 +240,52 @@ internal class MotionGlRenderer(private val service: FlowWallpaperService) {
             float k = uIntensity;
             vec4 color;
 
-            if (uEffect == 0) {
-                // Animated water droplets: moving lens centers, concentric ripples and highlights.
-                vec2 c1 = vec2(0.28 + 0.08*sin(t*0.42), 0.36 + 0.06*cos(t*0.31));
-                vec2 c2 = vec2(0.72 + 0.07*cos(t*0.37), 0.68 + 0.05*sin(t*0.29));
-                vec2 d1 = uv - c1;
-                vec2 d2 = uv - c2;
-                float r1 = length(d1);
-                float r2 = length(d2);
-                float ring1 = sin(r1*95.0 - t*3.2) * exp(-r1*13.0);
-                float ring2 = sin(r2*88.0 - t*2.7) * exp(-r2*15.0);
-                uv += normalize(d1 + 0.0001) * ring1 * 0.018 * k;
-                uv += normalize(d2 + 0.0001) * ring2 * 0.015 * k;
-                color = texture2D(uTexture, clamp(uv, 0.001, 0.999));
-                float shine = smoothstep(0.045, 0.0, r1) + smoothstep(0.04, 0.0, r2);
-                color.rgb += vec3(0.22, 0.28, 0.34) * shine * k * 0.28;
+            if (uTransition < 0.0) {
+                // Idle state: the home screen always shows the original static photo.
+                color = texture2D(uTexture, uv);
+            } else if (uEffect == 0) {
+                float pulse = sin(3.14159265 * uTransition);
+                vec2 delta = uv - vec2(0.5);
+                float radius = length(delta);
+                float ripple = sin(radius * 75.0 - uTransition * 18.0) * exp(-abs(radius - uTransition * 0.85) * 18.0);
+                vec2 warped = uv + normalize(delta + vec2(0.0001)) * ripple * 0.035 * pulse * k;
+                color = texture2D(uTexture, clamp(warped, 0.001, 0.999));
+                color.rgb += vec3(0.18, 0.28, 0.38) * pulse * exp(-abs(radius - uTransition * 0.85) * 12.0) * k;
             } else if (uEffect == 1) {
-                // CRT: scan lines, phosphor mask, vignette and subtle RGB separation.
-                float bend = dot(p,p);
-                vec2 cuv = p * (1.0 + bend*0.10*k) + 0.5;
-                float aberration = 0.0025*k;
-                float r = texture2D(uTexture, cuv + vec2(aberration,0.0)).r;
-                float g = texture2D(uTexture, cuv).g;
-                float b = texture2D(uTexture, cuv - vec2(aberration,0.0)).b;
-                float scan = 0.88 + 0.12*sin(uv.y*uResolution.y*1.15);
-                float flicker = 0.985 + 0.015*sin(t*31.0);
-                float vignette = 1.0 - smoothstep(0.35,0.78,length(p))*0.38;
-                color = vec4(vec3(r,g,b)*scan*flicker*vignette,1.0);
+                float pulse = sin(3.14159265 * uTransition);
+                float scan = 0.82 + 0.18 * sin(uv.y * uResolution.y * 0.9 + uTransition * 22.0);
+                vec2 p = uv - 0.5;
+                vec2 bend = p * (1.0 + dot(p,p) * 0.12 * pulse * k);
+                float shift = 0.004 * pulse * k;
+                color = vec4(
+                    texture2D(uTexture, clamp(bend + vec2(shift,0.0) + 0.5,0.0,1.0)).r,
+                    texture2D(uTexture, clamp(bend + 0.5,0.0,1.0)).g,
+                    texture2D(uTexture, clamp(bend - vec2(shift,0.0) + 0.5,0.0,1.0)).b, 1.0);
+                color.rgb *= scan;
             } else if (uEffect == 2) {
-                // VHS: moving tracking bands and chromatic displacement.
-                float band = sin(uv.y*42.0 - t*5.0);
-                float tear = smoothstep(0.94,1.0,sin(uv.y*17.0+t*1.7));
-                vec2 shift = vec2((band*0.002 + tear*0.018)*k,0.0);
-                color.r = texture2D(uTexture,clamp(uv+shift,0.0,1.0)).r;
-                color.g = texture2D(uTexture,uv).g;
-                color.b = texture2D(uTexture,clamp(uv-shift,0.0,1.0)).b;
-                color.rgb *= 0.96 + 0.04*sin(uv.y*uResolution.y*0.65);
+                float pulse = sin(3.14159265 * uTransition);
+                float tear = sin(uv.y * 65.0 + uTransition * 28.0) * 0.012 * pulse * k;
+                color = vec4(
+                    texture2D(uTexture, clamp(uv + vec2(tear,0.0),0.0,1.0)).r,
+                    texture2D(uTexture, uv).g,
+                    texture2D(uTexture, clamp(uv - vec2(tear,0.0),0.0,1.0)).b, 1.0);
             } else if (uEffect == 3) {
-                // Liquid glass: animated refraction field.
-                float wave = sin(uv.y*18.0+t*1.4)*cos(uv.x*13.0-t*1.1);
-                vec2 refractUV = uv + vec2(wave,cos(uv.x*16.0+t))*0.012*k;
-                color = texture2D(uTexture,clamp(refractUV,0.001,0.999));
-                color.rgb += vec3(0.08,0.12,0.16)*abs(wave)*k*0.12;
+                float pulse = sin(3.14159265 * uTransition);
+                float wave = sin(uv.y * 24.0 + uTransition * 18.0) * cos(uv.x * 17.0 - uTransition * 12.0);
+                vec2 refractUV = uv + vec2(wave, -wave) * 0.025 * pulse * k;
+                color = texture2D(uTexture, clamp(refractUV,0.001,0.999));
+                color.rgb += vec3(0.10,0.18,0.24) * abs(wave) * pulse * k * 0.3;
             } else if (uEffect == 4) {
-                // Floating luminous particles over the original photo.
-                color = texture2D(uTexture,uv);
-                vec2 cell = floor(vec2(uv.x*38.0, (uv.y + t*0.035)*64.0));
-                float sparkle = step(0.994,hash(cell));
-                float pulse = 0.5 + 0.5*sin(t*2.4 + hash(cell)*6.2831);
-                color.rgb += vec3(0.65,0.82,1.0)*sparkle*pulse*k;
+                float pulse = sin(3.14159265 * uTransition);
+                color = texture2D(uTexture, uv);
+                vec2 cell = floor(uv * vec2(34.0, 56.0));
+                float sparkle = step(0.992, hash(cell + floor(uTransition * 8.0)));
+                color.rgb += vec3(0.62,0.82,1.0) * sparkle * pulse * k;
             } else {
-                // Sweeping light leak.
-                color = texture2D(uTexture,uv);
-                float sweep = exp(-pow((uv.x - mod(t*0.12,1.4)+0.2)*5.0,2.0));
-                color.rgb += vec3(1.0,0.52,0.22)*sweep*k*0.38;
+                float pulse = sin(3.14159265 * uTransition);
+                color = texture2D(uTexture, uv);
+                float beam = exp(-pow((uv.x - (uTransition * 1.4 - 0.2)) * 7.0, 2.0));
+                color.rgb += vec3(1.0,0.55,0.25) * beam * pulse * k * 0.7;
             }
             gl_FragColor = vec4(color.rgb,1.0);
         }
