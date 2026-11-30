@@ -57,7 +57,7 @@ class FlowWallpaperService : WallpaperService() {
                 try {
                     renderer.attach(holder)
                     renderer.resize(holder.surfaceFrame.width(), holder.surfaceFrame.height())
-                    if (engineVisible) startFrames()
+                    if (engineVisible && isUnlockAnimationActive()) startFrames() else renderer.draw(-1f)
                 } catch (e: Exception) {
                     Log.e("FlowMotionWallpaper", "GL attach failed", e)
                 }
