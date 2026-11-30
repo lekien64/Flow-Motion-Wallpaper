@@ -29,7 +29,7 @@ class MainActivity : Activity() {
     private var previewAnimator: ValueAnimator? = null
     private val prefs by lazy { getSharedPreferences("flow_motion", MODE_PRIVATE) }
     private val imageFile by lazy { File(filesDir, "selected_wallpaper.jpg") }
-    private val effectNames = arrayOf("Vertical Slice", "Circular Warp", "Liquid Ripple", "Dynamic Zoom")
+    private val effectNames = arrayOf("Water Drop", "CRT Retro", "VHS Glitch", "Liquid Glass", "Particles", "Light Flow")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,7 +53,7 @@ class MainActivity : Activity() {
         }
         root.addView(preview,LinearLayout.LayoutParams(-1,dp(300)))
         effectLabel=TextView(this).apply {
-            text="Hiệu ứng: ${effectNames[prefs.getInt("effect_id",3).coerceIn(0,3)]}"
+            text="Hiệu ứng: ${effectNames[prefs.getInt("effect_id",0).coerceIn(0,5)]}"
             textSize=13f; setTextColor(Color.rgb(160,157,190)); setPadding(0,dp(8),0,0)
         }
         root.addView(effectLabel)
