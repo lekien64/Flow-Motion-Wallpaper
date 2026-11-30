@@ -16,6 +16,7 @@ import android.view.animation.LinearInterpolator
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
@@ -64,9 +65,10 @@ class MainActivity : Activity() {
         root.addView(status)
         root.addView(button("CHỌN ẢNH TỪ THƯ VIỆN"){ openGallery() })
         root.addView(button("CHỌN HIỆU ỨNG"){ chooseEffect() })
+        root.addView(button("THỜI GIAN HIỆU ỨNG MỞ KHÓA"){ chooseUnlockDuration() })
         root.addView(button("XEM / ĐẶT HÌNH NỀN ĐỘNG"){ openWallpaperPicker() })
         root.addView(TextView(this).apply {
-            text="Bản thử nghiệm chuyển động Canvas. Hiệu ứng GPU shader sẽ được tích hợp ở phiên bản tiếp theo."
+            text="Hình nền chính hiển thị ảnh tĩnh. Hiệu ứng GPU chỉ chạy trong khoảnh khắc mở khóa."
             textSize=11f; setTextColor(Color.rgb(145,148,163)); setPadding(0,dp(16),0,0)
         })
         setContentView(root)
@@ -136,7 +138,7 @@ class MainActivity : Activity() {
 
     private fun chooseEffect() {
         AlertDialog.Builder(this).setTitle("Chọn hiệu ứng").setSingleChoiceItems(
-            effectNames, prefs.getInt("effect_id",3).coerceIn(0,3)
+            effectNames, prefs.getInt("effect_id",0).coerceIn(0,5)
         ) { dialog, which ->
             prefs.edit().putInt("effect_id",which).apply()
             effectLabel.text="Hiệu ứng: ${effectNames[which]}"
@@ -144,6 +146,40 @@ class MainActivity : Activity() {
             startPreviewMotion()
             dialog.dismiss()
         }.setNegativeButton("Đóng",null).show()
+    }
+
+
+    private fun chooseUnlockDuration() {
+        val current = prefs.getInt("unlock_duration_ms", 500).coerceIn(200, 1000)
+        val seek = SeekBar(this).apply {
+            max = 800
+            progress = current - 200
+        }
+        val label = TextView(this).apply {
+            text = "Thời gian: ${String.format("%.1f", current / 1000f)} giây"
+            setTextColor(Color.WHITE)
+            setPadding(dp(20), dp(12), dp(20), dp(4))
+        }
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                label.text = "Thời gian: ${String.format("%.1f", (progress + 200) / 1000f)} giây"
+            }
+            override fun onStartTrackingTouch(bar: SeekBar?) {}
+            override fun onStopTrackingTouch(bar: SeekBar?) {}
+        })
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(label)
+            addView(seek, LinearLayout.LayoutParams(-1, dp(52)).apply {
+                leftMargin = dp(20); rightMargin = dp(20)
+            })
+        }
+        AlertDialog.Builder(this).setTitle("Thời gian hiệu ứng")
+            .setView(content)
+            .setPositiveButton("Lưu") { _, _ ->
+                prefs.edit().putInt("unlock_duration_ms", seek.progress + 200).apply()
+            }
+            .setNegativeButton("Hủy", null).show()
     }
 
     private fun startPreviewMotion() {
