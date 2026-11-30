@@ -1,109 +1,75 @@
 package com.flowmotion
 
-import android.service.wallpaper.WallpaperService
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.net.Uri
-import android.os.Handler
-import android.os.Looper
+import android.graphics.RectF
+import android.service.wallpaper.WallpaperService
 import android.view.SurfaceHolder
+import java.io.File
 
-/**
- * V0.1 live wallpaper integration.
- * This first service draws the selected still image reliably through the
- * WallpaperService surface. The GLSL files are included for the next EGL
- * integration milestone; this service does not yet run those shaders.
- */
 class FlowWallpaperService : WallpaperService() {
     override fun onCreateEngine(): Engine = MotionWallpaperEngine()
 
     inner class MotionWallpaperEngine : Engine() {
-        private val handler = Handler(Looper.getMainLooper())
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        private var visible = false
-        private var bitmap: android.graphics.Bitmap? = null
+        private val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private var bitmap:Bitmap?=null
+        private var surfaceWidth=0
+        private var surfaceHeight=0
 
-        private val drawRunnable = object : Runnable {
-            override fun run() {
-                if (!visible) return
-                drawFrame()
-            }
+        override fun onSurfaceChanged(holder:SurfaceHolder,format:Int,width:Int,height:Int) {
+            super.onSurfaceChanged(holder,format,width,height)
+            surfaceWidth=width;surfaceHeight=height
+            loadImage();drawFrame()
         }
 
-        override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-            super.onSurfaceChanged(holder, format, width, height)
-            loadSelectedImage()
-            drawFrame()
-        }
-
-        override fun onVisibilityChanged(isVisible: Boolean) {
-            visible = isVisible
-            handler.removeCallbacks(drawRunnable)
-            if (visible) drawFrame()
-        }
-
-        override fun onSurfaceDestroyed(holder: SurfaceHolder) {
-            visible = false
-            handler.removeCallbacks(drawRunnable)
-            super.onSurfaceDestroyed(holder)
+        override fun onVisibilityChanged(visible:Boolean) {
+            super.onVisibilityChanged(visible)
+            if(visible){if(bitmap==null || bitmap?.isRecycled==true)loadImage();drawFrame()}
         }
 
         override fun onDestroy() {
-            visible = false
-            handler.removeCallbacks(drawRunnable)
-            bitmap?.recycle()
-            bitmap = null
+            bitmap?.recycle();bitmap=null
             super.onDestroy()
         }
 
-        private fun loadSelectedImage() {
-            val uriText = getSharedPreferences("flow_motion", MODE_PRIVATE)
-                .getString("image_uri", null) ?: return
-            try {
-                contentResolver.openInputStream(Uri.parse(uriText))?.use {
-                    bitmap?.recycle()
-                    bitmap = BitmapFactory.decodeStream(it)
-                }
-            } catch (_: Exception) {
-                bitmap = null
-            }
+        private fun loadImage() {
+            val path=getSharedPreferences("flow_motion",MODE_PRIVATE)
+                .getString("image_file",null) ?: File(filesDir,"selected_wallpaper.jpg").absolutePath
+            val file=File(path)
+            if(!file.exists()){bitmap?.recycle();bitmap=null;return}
+            val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+            BitmapFactory.decodeFile(file.absolutePath,bounds)
+            val target=maxOf(surfaceWidth,surfaceHeight,1080)
+            var sample=1
+            while(bounds.outWidth/(sample*2)>=target && bounds.outHeight/(sample*2)>=target)sample*=2
+            val decoded=BitmapFactory.decodeFile(file.absolutePath,BitmapFactory.Options().apply{inSampleSize=sample})
+            bitmap?.recycle();bitmap=decoded
         }
 
         private fun drawFrame() {
-            val holder = surfaceHolder
-            var canvas: Canvas? = null
+            var canvas:Canvas?=null
             try {
-                canvas = holder.lockCanvas()
-                if (canvas != null) {
-                    canvas.drawColor(Color.rgb(9, 11, 18))
-                    val image = bitmap
-                    if (image != null && !image.isRecycled) {
-                        val scale = maxOf(
-                            canvas.width.toFloat() / image.width,
-                            canvas.height.toFloat() / image.height
-                        )
-                        val w = image.width * scale
-                        val h = image.height * scale
-                        val left = (canvas.width - w) / 2f
-                        val top = (canvas.height - h) / 2f
-                        canvas.drawBitmap(image, null,
-                            android.graphics.RectF(left, top, left + w, top + h), paint)
+                canvas=surfaceHolder.lockCanvas()
+                if(canvas!=null) {
+                    canvas.drawColor(Color.rgb(9,11,18))
+                    val image=bitmap
+                    if(image!=null && !image.isRecycled) {
+                        val scale=maxOf(canvas.width.toFloat()/image.width,canvas.height.toFloat()/image.height)
+                        val w=image.width*scale;val h=image.height*scale
+                        val l=(canvas.width-w)/2f;val t=(canvas.height-h)/2f
+                        canvas.drawBitmap(image,null,RectF(l,t,l+w,t+h),paint)
                     } else {
-                        paint.color = Color.WHITE
-                        paint.textSize = 42f
-                        canvas.drawText("FLOW MOTION", 48f, canvas.height / 2f, paint)
-                        paint.color = Color.GRAY
-                        paint.textSize = 24f
-                        canvas.drawText("Open app and select an image", 48f, canvas.height / 2f + 48f, paint)
+                        paint.color=Color.WHITE;paint.textSize=42f
+                        canvas.drawText("FLOW MOTION",48f,canvas.height/2f,paint)
                     }
                 }
-            } catch (_: Exception) {
+            } catch(_:Exception) {
+                // Surface may be recreated by the system during wallpaper preview.
             } finally {
-                if (canvas != null) {
-                    try { holder.unlockCanvasAndPost(canvas) } catch (_: Exception) { }
-                }
+                if(canvas!=null)try{surfaceHolder.unlockCanvasAndPost(canvas)}catch(_:Exception){}
             }
         }
     }
