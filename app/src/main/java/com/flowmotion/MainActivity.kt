@@ -179,21 +179,45 @@ class MainActivity : Activity() {
     }
 
     private fun openWallpaperPicker() {
-        if(!imageFile.exists()) {
-            Toast.makeText(this,"Hãy chọn ảnh trước khi đặt hình nền",Toast.LENGTH_LONG).show(); return
+        if (!imageFile.exists()) {
+            Toast.makeText(this, "Hãy chọn ảnh trước khi đặt hình nền", Toast.LENGTH_LONG).show()
+            return
         }
-        val component=ComponentName(this,FlowWallpaperService::class.java)
-        val change=Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
-            putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,component)
-        }
-        try {
-            startActivity(change)
-        } catch(_:Exception) {
-            try { startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER)) }
-            catch(e:Exception) {
-                Toast.makeText(this,"HyperOS không mở được trình đặt hình nền động: ${e.localizedMessage}",Toast.LENGTH_LONG).show()
+
+        val component = ComponentName(this, FlowWallpaperService::class.java)
+        val attempts = listOf(
+            Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
+                putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, component)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent(WallpaperManager.ACTION_SET_WALLPAPER).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+
+        var lastError: Exception? = null
+        for (intent in attempts) {
+            try {
+                startActivity(intent)
+                Toast.makeText(this, "Đã gửi yêu cầu mở trình đặt hình nền. Nếu màn hình không xuất hiện, hãy kiểm tra quyền hình nền động của HyperOS.", Toast.LENGTH_LONG).show()
+                return
+            } catch (e: Exception) {
+                lastError = e
             }
         }
+
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Không mở được trình đặt hình nền")
+            .setMessage(
+                "HyperOS không cung cấp trình xử lý hình nền động cho ứng dụng. " +
+                "Hãy thử mở Cài đặt > Hình nền > Hình nền động và tìm Flow Motion Wallpaper.\\n\\n" +
+                "Chi tiết: ${lastError?.localizedMessage ?: "Không có ứng dụng xử lý yêu cầu"}"
+            )
+            .setPositiveButton("Đóng", null)
+            .show()
     }
     private fun dp(v:Int)=(v*resources.displayMetrics.density).toInt()
 }
